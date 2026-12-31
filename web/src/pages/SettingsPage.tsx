@@ -19,6 +19,7 @@ import {
 import { toast } from 'sonner'
 import { AppPage, PageHeader } from '@/components/Layout'
 import { Badge, Button, Card, ConfirmDialog, Input, Separator, Switch } from '@/components/ui'
+import { useScrollRestoration } from '@/hooks/useScrollRestoration'
 import { api, type AccountState } from '@/lib/api'
 import type { ThemeMode } from '@/lib/theme'
 import { cn, formatBytes, formatDateTime } from '@/lib/utils'
@@ -31,6 +32,7 @@ export function SettingsPage({
   onThemeChange: (next: ThemeMode) => void
 }) {
   const queryClient = useQueryClient()
+  useScrollRestoration(true, 'settings')
 
   const accountQuery = useQuery({
     queryKey: ['account'],

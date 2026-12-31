@@ -17,6 +17,7 @@ import { ImageLightbox } from '@/components/ImageLightbox'
 import { AppPage } from '@/components/Layout'
 import { Badge, Button, Card, EmptyState, PaginationBar, Separator } from '@/components/ui'
 import { useFavorites } from '@/hooks/useFavorites'
+import { getSavedTabUrl } from '@/lib/tabMemory'
 import { api, type FavoriteCommentItem, type OfficialReply, type QnhdFloor } from '@/lib/api'
 import {
   avatarColor,
@@ -127,7 +128,7 @@ export function PostDetailPage() {
     if (historyIdx > 0) {
       navigate(-1)
     } else {
-      navigate('/')
+      navigate(getSavedTabUrl('explore'), { state: { restoreScroll: true } })
     }
   }
 

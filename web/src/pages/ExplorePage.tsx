@@ -153,7 +153,7 @@ export function ExplorePage() {
   })
 
   const forumPosts = forumQuery.data?.list ?? []
-  const { saveNow } = useScrollRestoration(!forumQuery.isLoading && forumPosts.length > 0)
+  const { saveNow } = useScrollRestoration(!forumQuery.isLoading && forumPosts.length > 0, 'explore')
 
   function selectBoard(nextBoard: string) {
     updateQuery({
@@ -227,7 +227,10 @@ export function ExplorePage() {
         {account?.loginStatus === 'loggedIn' ? (
           <button
             type="button"
-            onClick={() => navigate('/settings')}
+            onClick={() => {
+              saveNow()
+              navigate('/settings')
+            }}
             className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs transition hover:bg-accent cursor-pointer"
           >
             <BadgeCheck className="size-3.5 text-emerald-500" />

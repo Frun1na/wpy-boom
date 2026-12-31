@@ -153,7 +153,7 @@ export function FavoritesPage() {
     tab === 'posts'
       ? !favQuery.isLoading && postItems.length > 0
       : !commentsQuery.isLoading && commentItems.length > 0
-  const { saveNow } = useScrollRestoration(isReady)
+  const { saveNow } = useScrollRestoration(isReady, 'favorites')
 
   function submitSearch(e: React.FormEvent) {
     e.preventDefault()

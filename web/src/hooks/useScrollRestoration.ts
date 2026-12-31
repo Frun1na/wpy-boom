@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
+import { saveTabUrl, type NavTabId } from '@/lib/tabMemory'
 
 const STORAGE_PREFIX = 'vby_scroll:'
 
@@ -24,14 +25,22 @@ export function clearScrollForLocation(pathname: string, search: string) {
 }
 
 /**
- * Remembers window.scrollY per (pathname + search) and restores it seamlessly
- * when navigating back (POP) once the list content is ready.
+ * Remembers both the last URL for a top-level nav tab and the exact window.scrollY
+ * per (pathname + search). Restores scroll position on browser back/forward (POP)
+ * OR when returning to the tab via FloatingNav (location.state.restoreScroll).
  */
-export function useScrollRestoration(ready: boolean) {
+export function useScrollRestoration(ready: boolean, tabId?: NavTabId) {
   const location = useLocation()
   const navigationType = useNavigationType()
   const key = storageKey(location.pathname, location.search)
-  const restoredKeyRef = useRef<string | null>(null)
+  const visitKey = `${location.key}:${key}`
+  const restoredVisitRef = useRef<string | null>(null)
+
+  // Remember latest URL for this tab so switching tabs and coming back restores exact board/page/filter
+  useEffect(() => {
+    if (!tabId) return
+    saveTabUrl(tabId, `${location.pathname}${location.search}`)
+  }, [tabId, location.pathname, location.search])
 
   // Continuously persist scroll position for the active route key
   useEffect(() => {
@@ -54,27 +63,29 @@ export function useScrollRestoration(ready: boolean) {
     }
   }, [key])
 
-  // Restore scroll position on POP navigation once content has rendered
+  // Restore scroll position on POP navigation or tab-switch return once content has rendered
   useLayoutEffect(() => {
     if (!ready) return
-    if (restoredKeyRef.current === key) return
+    if (restoredVisitRef.current === visitKey) return
 
-    if (navigationType === 'POP') {
+    const navState = location.state as { restoreScroll?: boolean } | null
+    const shouldRestore = navigationType === 'POP' || navState?.restoreScroll === true
+    restoredVisitRef.current = visitKey
+
+    if (shouldRestore) {
       const raw = sessionStorage.getItem(key)
       const targetY = raw ? Number(raw) : 0
-      restoredKeyRef.current = key
       if (Number.isFinite(targetY) && targetY > 0) {
         window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior })
-        // Second pass on next frame in case cards/images settle layout height
+        // Re-apply on next frame in case cards/images finish layout
         const raf = window.requestAnimationFrame(() => {
           window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior })
         })
         return () => window.cancelAnimationFrame(raf)
       }
-    } else {
-      restoredKeyRef.current = key
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
-  }, [key, navigationType, ready])
+  }, [key, visitKey, navigationType, location.state, ready])
 
   const saveNow = useCallback(() => {
     saveScrollForLocation(location.pathname, location.search)

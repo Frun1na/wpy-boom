@@ -69,7 +69,7 @@ export function HistoryPage() {
   const total = historyQuery.data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.itemKey))
-  const { saveNow } = useScrollRestoration(!historyQuery.isLoading && items.length > 0)
+  const { saveNow } = useScrollRestoration(!historyQuery.isLoading && items.length > 0, 'history')
 
   function toggleOne(key: string) {
     setSelected((prev) => {

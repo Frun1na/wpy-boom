@@ -2,17 +2,24 @@ import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowUp, Bookmark, Compass, History, Settings } from 'lucide-react'
+import { saveScrollForLocation } from '@/hooks/useScrollRestoration'
+import { getSavedTabUrl, type NavTabId } from '@/lib/tabMemory'
 import { cn } from '@/lib/utils'
 
-const NAV_ITEMS = [
-  { id: 'explore', label: '板块', to: '/', icon: Compass },
-  { id: 'favorites', label: '收藏', to: '/favorites', icon: Bookmark },
-  { id: 'history', label: '历史', to: '/history', icon: History },
-  { id: 'settings', label: '设置', to: '/settings', icon: Settings },
-] as const
+const NAV_ITEMS: ReadonlyArray<{
+  id: NavTabId
+  label: string
+  basePath: string
+  icon: typeof Compass
+}> = [
+  { id: 'explore', label: '板块', basePath: '/', icon: Compass },
+  { id: 'favorites', label: '收藏', basePath: '/favorites', icon: Bookmark },
+  { id: 'history', label: '历史', basePath: '/history', icon: History },
+  { id: 'settings', label: '设置', basePath: '/settings', icon: Settings },
+]
 
 export function FloatingNav() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const isDetail = pathname.startsWith('/post/')
   if (isDetail) return null
 
@@ -21,14 +28,25 @@ export function FloatingNav() {
       <ul className="flex items-center gap-1">
         {NAV_ITEMS.map((item) => {
           const active =
-            item.to === '/'
+            item.basePath === '/'
               ? pathname === '/' || pathname === '/explore'
-              : pathname.startsWith(item.to)
+              : pathname.startsWith(item.basePath)
           const Icon = item.icon
+          const targetUrl = active ? `${pathname}${search}` : getSavedTabUrl(item.id)
+
           return (
             <li key={item.id}>
               <Link
-                to={item.to}
+                to={targetUrl}
+                state={active ? undefined : { restoreScroll: true }}
+                onClick={(e) => {
+                  if (active) {
+                    e.preventDefault()
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                  } else {
+                    saveScrollForLocation(pathname, search)
+                  }
+                }}
                 title={item.label}
                 aria-label={item.label}
                 className={cn(
