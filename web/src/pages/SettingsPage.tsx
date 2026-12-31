@@ -150,8 +150,8 @@ export function SettingsPage({
         <section className="space-y-4">
           <SectionTitle icon={<Info className="size-4" />} title="关于" />
           <SettingRow
-            title="VBY Lake"
-            description="青年湖底全板块只读浏览与本地 SQLite 收藏系统（参考 jm-boom 架构）"
+            title="WPY Boom"
+            description="青年湖底全板块只读浏览与本地 SQLite 收藏系统"
             inline
           >
             <Badge variant="outline">v{systemQuery.data?.version || '0.1.0'}</Badge>

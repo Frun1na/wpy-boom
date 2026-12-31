@@ -2,7 +2,7 @@
 
 天津大学「青年湖底」（微北洋社区）全板块只读浏览与本地 SQLite 收藏自托管 Web 客户端。
 
-架构与交互风格参考 [ppxb/jm-boom](https://github.com/ppxb/jm-boom)，前后端打包为单一 Docker 容器（Rust Axum + SQLite + React + Tailwind CSS）。
+前后端打包为单一 Docker 容器（Rust Axum + SQLite + React + Tailwind CSS）。
 
 ## 核心特性
 
@@ -66,5 +66,8 @@ ssh -N -L 3001:127.0.0.1:3001 <your-server>
 
 ## 致谢
 
-- 架构与界面交互参考 [ppxb/jm-boom](https://github.com/ppxb/jm-boom)
 - 接口调研参考 [twtstudio/WePeiYang-Flutter](https://github.com/twtstudio/WePeiYang-Flutter) 与 [Abobo7/qnhd-web](https://github.com/Abobo7/qnhd-web)
+
+## License
+
+遵循 [MIT](LICENSE) 协议。
