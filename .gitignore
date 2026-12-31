@@ -1,0 +1,24 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Rust backend
+server/target/
+server/data/
+**/*.rs.bk
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Runtime data & local secrets
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.env
+.env.*

@@ -1,0 +1,35 @@
+[package]
+name = "vby-lake-server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.7"
+tower-http = { version = "0.5", features = ["fs", "cors", "trace", "compression-gzip"] }
+tokio = { version = "1", features = ["full"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio-rustls", "migrate"] }
+
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
+
+aes = "0.8"
+base64 = "0.22"
+ecb = { version = "0.1", features = ["alloc", "block-padding"] }
+md5 = "0.7"
+sha2 = "0.10"
+
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+anyhow = "1"
+thiserror = "1"
+chrono = { version = "0.4", features = ["serde"] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 2
+strip = true

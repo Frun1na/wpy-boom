@@ -1,0 +1,30 @@
+name: vby-lake
+
+services:
+  vby-lake:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vby-lake:local
+    container_name: vby-lake
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - vby-lake-data:/app/data
+    environment:
+      RUST_LOG: info,vby_lake_server=info
+      VBY_CACHE_MAX_MB: "1024"
+      # Optional lightweight password gate (leave empty when accessing via SSH tunnel or Cloudflare Access)
+      # VBY_ACCESS_PASSWORD: "change-me"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  vby-lake-data:
+    name: vby-lake-data

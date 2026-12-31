@@ -1,0 +1,8 @@
+.git
+.DS_Store
+server/target
+server/data
+web/node_modules
+web/dist
+data
+*.log
