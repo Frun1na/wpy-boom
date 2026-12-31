@@ -65,7 +65,13 @@ export function useFavorites() {
       queryClient.invalidateQueries({ queryKey: ['favorites'] })
       queryClient.invalidateQueries({ queryKey: ['system-info'] })
       queryClient.invalidateQueries({ queryKey: ['forum-post', res.item.postId] })
-      toast.success('已收藏这条评论（含永久图片归档）')
+      const rawSubs = (res.item.snapshot as { sub_floors?: unknown } | null)?.sub_floors
+      const subCount = Array.isArray(rawSubs) ? rawSubs.length : 0
+      toast.success(
+        subCount > 0
+          ? `已收藏该评论及下属 ${subCount} 条回复（含永久图片归档）`
+          : '已收藏这条评论（含永久图片归档）',
+      )
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '收藏评论失败')

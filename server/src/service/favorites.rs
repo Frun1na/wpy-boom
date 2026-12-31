@@ -521,9 +521,10 @@ impl FavoriteService {
         let total = match (post_id, &kw_like) {
             (Some(pid), Some(kw)) => {
                 sqlx::query_scalar::<_, i64>(
-                    "SELECT COUNT(*) FROM favorite_comments WHERE post_id = ? AND (content LIKE ? OR author LIKE ? OR post_title LIKE ?)",
+                    "SELECT COUNT(*) FROM favorite_comments WHERE post_id = ? AND (content LIKE ? OR author LIKE ? OR post_title LIKE ? OR snapshot_json LIKE ?)",
                 )
                 .bind(pid)
+                .bind(kw)
                 .bind(kw)
                 .bind(kw)
                 .bind(kw)
@@ -540,8 +541,9 @@ impl FavoriteService {
             }
             (None, Some(kw)) => {
                 sqlx::query_scalar::<_, i64>(
-                    "SELECT COUNT(*) FROM favorite_comments WHERE content LIKE ? OR author LIKE ? OR post_title LIKE ?",
+                    "SELECT COUNT(*) FROM favorite_comments WHERE content LIKE ? OR author LIKE ? OR post_title LIKE ? OR snapshot_json LIKE ?",
                 )
+                .bind(kw)
                 .bind(kw)
                 .bind(kw)
                 .bind(kw)
@@ -574,10 +576,11 @@ impl FavoriteService {
                 sqlx::query_as::<_, CommentRow>(
                     "SELECT comment_key, post_id, comment_id, kind, parent_floor_id, author, content, image_url, \
                      reply_to_name, is_owner, like_count, created_at, post_title, snapshot_json, favorited_at \
-                     FROM favorite_comments WHERE post_id = ? AND (content LIKE ? OR author LIKE ? OR post_title LIKE ?) \
+                     FROM favorite_comments WHERE post_id = ? AND (content LIKE ? OR author LIKE ? OR post_title LIKE ? OR snapshot_json LIKE ?) \
                      ORDER BY favorited_at DESC LIMIT ? OFFSET ?",
                 )
                 .bind(pid)
+                .bind(kw)
                 .bind(kw)
                 .bind(kw)
                 .bind(kw)
@@ -603,9 +606,10 @@ impl FavoriteService {
                 sqlx::query_as::<_, CommentRow>(
                     "SELECT comment_key, post_id, comment_id, kind, parent_floor_id, author, content, image_url, \
                      reply_to_name, is_owner, like_count, created_at, post_title, snapshot_json, favorited_at \
-                     FROM favorite_comments WHERE content LIKE ? OR author LIKE ? OR post_title LIKE ? \
+                     FROM favorite_comments WHERE content LIKE ? OR author LIKE ? OR post_title LIKE ? OR snapshot_json LIKE ? \
                      ORDER BY favorited_at DESC LIMIT ? OFFSET ?",
                 )
+                .bind(kw)
                 .bind(kw)
                 .bind(kw)
                 .bind(kw)
@@ -735,6 +739,119 @@ impl FavoriteService {
         sqlx::query("DELETE FROM favorite_comments")
             .execute(&self.db)
             .await?;
+        Ok(())
+    }
+
+    pub async fn all_comment_snapshots(&self) -> anyhow::Result<Vec<(String, String, Value)>> {
+        let rows = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT comment_key, image_url, snapshot_json FROM favorite_comments",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(k, img, raw)| (k, img, serde_json::from_str(&raw).unwrap_or(Value::Null)))
+            .collect())
+    }
+
+    /// 将历史单独收藏的 `sub_floor` 合并进已收藏的对应顶层评论快照中，
+    /// 并把媒体引用迁移到父评论，避免重复卡片与图片丢失。
+    pub async fn consolidate_legacy_sub_floors(
+        &self,
+        favorite_media: &crate::service::favorite_media::FavoriteMediaService,
+    ) -> anyhow::Result<usize> {
+        let sub_rows = sqlx::query_as::<_, (String, i64, i64, String)>(
+            "SELECT comment_key, comment_id, parent_floor_id, snapshot_json \
+             FROM favorite_comments WHERE kind = 'sub_floor' AND parent_floor_id > 0 \
+             ORDER BY created_at ASC, favorited_at ASC",
+        )
+        .fetch_all(&self.db)
+        .await?;
+
+        let mut merged_count = 0usize;
+        for (sub_key, sub_id, parent_floor_id, sub_snap_raw) in sub_rows {
+            let parent_key = format!("floor-{}", parent_floor_id);
+            let parent_snap_raw = sqlx::query_scalar::<_, String>(
+                "SELECT snapshot_json FROM favorite_comments WHERE comment_key = ?",
+            )
+            .bind(&parent_key)
+            .fetch_optional(&self.db)
+            .await?;
+
+            let Some(parent_snap_raw) = parent_snap_raw else {
+                continue;
+            };
+
+            let mut parent_snap: Value =
+                serde_json::from_str(&parent_snap_raw).unwrap_or_else(|_| serde_json::json!({}));
+            let sub_snap: Value =
+                serde_json::from_str(&sub_snap_raw).unwrap_or_else(|_| serde_json::json!({}));
+
+            if let Some(obj) = parent_snap.as_object_mut() {
+                let subs = obj
+                    .entry("sub_floors")
+                    .or_insert_with(|| Value::Array(Vec::new()));
+                if !subs.is_array() {
+                    *subs = Value::Array(Vec::new());
+                }
+                if let Some(arr) = subs.as_array_mut() {
+                    let exists = arr.iter().any(|item| {
+                        item.get("id").and_then(|v| v.as_i64()) == Some(sub_id) && sub_id > 0
+                    });
+                    if !exists && sub_snap.is_object() {
+                        arr.push(sub_snap);
+                    }
+                    let new_len = arr.len() as i64;
+                    let old_cnt = obj
+                        .get("sub_floor_cnt")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    obj.insert("sub_floor_cnt".to_string(), Value::from(old_cnt.max(new_len)));
+                }
+            }
+
+            let updated_json = serde_json::to_string(&parent_snap)?;
+            sqlx::query("UPDATE favorite_comments SET snapshot_json = ? WHERE comment_key = ?")
+                .bind(&updated_json)
+                .bind(&parent_key)
+                .execute(&self.db)
+                .await?;
+
+            let from_owner = format!("comment:{}", sub_key);
+            let to_owner = format!("comment:{}", parent_key);
+            favorite_media.copy_owner_refs(&from_owner, &to_owner).await?;
+
+            self.remove_comment(&sub_key).await?;
+            let _ = favorite_media.release_owner(&from_owner).await;
+            merged_count += 1;
+        }
+
+        Ok(merged_count)
+    }
+
+    /// 清理指定父楼下残留的历史 `sub_floor` 记录，媒体引用先迁移给父楼。
+    pub async fn cleanup_legacy_sub_floors_for_parent(
+        &self,
+        parent_floor_id: i64,
+        favorite_media: &crate::service::favorite_media::FavoriteMediaService,
+    ) -> anyhow::Result<()> {
+        if parent_floor_id <= 0 {
+            return Ok(());
+        }
+        let sub_keys = sqlx::query_scalar::<_, String>(
+            "SELECT comment_key FROM favorite_comments WHERE kind = 'sub_floor' AND parent_floor_id = ?",
+        )
+        .bind(parent_floor_id)
+        .fetch_all(&self.db)
+        .await?;
+
+        let to_owner = format!("comment:floor-{}", parent_floor_id);
+        for sub_key in sub_keys {
+            let from_owner = format!("comment:{}", sub_key);
+            let _ = favorite_media.copy_owner_refs(&from_owner, &to_owner).await;
+            let _ = self.remove_comment(&sub_key).await;
+            let _ = favorite_media.release_owner(&from_owner).await;
+        }
         Ok(())
     }
 }

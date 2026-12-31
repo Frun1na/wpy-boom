@@ -57,6 +57,16 @@ impl AppState {
             ImageCacheService::new(db.clone(), config.cache_dir(), config.cache_max_mb).await?;
         let access_gate = AccessGateService::new(config.access_password.clone());
 
+        match favorites.consolidate_legacy_sub_floors(&favorite_media).await {
+            Ok(merged) if merged > 0 => {
+                tracing::info!(merged, "已将历史单独收藏的楼中楼合并到所属顶层评论");
+            }
+            Err(err) => {
+                tracing::warn!(%err, "合并历史楼中楼收藏时出错");
+            }
+            _ => {}
+        }
+
         account.start_background_tasks();
 
         let state = Self {
@@ -71,7 +81,7 @@ impl AppState {
             access_gate,
         };
 
-        // Backfill permanent favorite_media for any previously saved favorites
+        // Backfill permanent favorite_media for any previously saved favorites & comments (including sub-floors)
         let backfill_state = state.clone();
         tokio::spawn(async move {
             if let Ok(entries) = backfill_state.favorites.all_post_images().await {
@@ -80,6 +90,19 @@ impl AppState {
                         crate::api::favorites::spawn_archive_images(
                             backfill_state.clone(),
                             format!("post:qnhd:{}", post_id),
+                            images,
+                        );
+                    }
+                }
+            }
+            if let Ok(comments) = backfill_state.favorites.all_comment_snapshots().await {
+                for (comment_key, image_url, snapshot) in comments {
+                    let images =
+                        crate::api::favorites::collect_comment_images(&image_url, &snapshot);
+                    if !images.is_empty() {
+                        crate::api::favorites::spawn_archive_images(
+                            backfill_state.clone(),
+                            format!("comment:{}", comment_key),
                             images,
                         );
                     }

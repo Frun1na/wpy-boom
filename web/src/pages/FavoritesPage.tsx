@@ -14,6 +14,7 @@ import {
 import { toast } from 'sonner'
 import { ImageLightbox } from '@/components/ImageLightbox'
 import { AppPage, PageHeader } from '@/components/Layout'
+import { SubFloorsBox, getArchivedSubFloors } from '@/components/SubFloorsBox'
 import {
   Badge,
   Button,
@@ -398,13 +399,14 @@ export function FavoritesPage() {
         <EmptyState
           emoji="(･o･;)"
           title={keyword ? '没有匹配的收藏评论' : '暂无收藏的评论'}
-          description="进入任意帖子详情页，点击单条评论、楼中楼或校务回复旁的书签即可手动精选收藏。"
+          description="进入任意帖子详情页，点击单条评论或校务回复旁的书签即可手动精选收藏，其下全部回复与图片会自动一并归档。"
         />
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {commentItems.map((c) => {
               const imgSrc = c.imageUrl ? qnhdImageUrl(c.imageUrl, 'origin') : ''
+              const subFloors = getArchivedSubFloors(c.snapshot)
               return (
                 <Card
                   key={c.commentKey}
@@ -421,6 +423,9 @@ export function FavoritesPage() {
                         <Badge variant="outline">评论</Badge>
                       )}
                       {c.isOwner ? <Badge variant="default">楼主</Badge> : null}
+                      {subFloors.length > 0 ? (
+                        <Badge variant="secondary">含 {subFloors.length} 条回复</Badge>
+                      ) : null}
                     </div>
                     <button
                       type="button"
@@ -440,9 +445,11 @@ export function FavoritesPage() {
                     <p className="text-xs text-muted-foreground">回复 {c.replyToName}</p>
                   ) : null}
 
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-                    {c.content}
-                  </p>
+                  {c.content ? (
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                      {c.content}
+                    </p>
+                  ) : null}
 
                   {imgSrc ? (
                     <button
@@ -456,6 +463,15 @@ export function FavoritesPage() {
                     >
                       <img src={imgSrc} alt="" loading="lazy" className="max-h-40 object-cover" />
                     </button>
+                  ) : null}
+
+                  {subFloors.length > 0 ? (
+                    <SubFloorsBox
+                      items={subFloors}
+                      onPreview={setPreviewImg}
+                      initialLimit={3}
+                      compact
+                    />
                   ) : null}
 
                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">

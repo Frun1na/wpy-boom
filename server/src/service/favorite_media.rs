@@ -82,6 +82,18 @@ impl FavoriteMediaService {
         Ok(())
     }
 
+    pub async fn copy_owner_refs(&self, from_owner: &str, to_owner: &str) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO favorite_media_refs (owner_key, media_key) \
+             SELECT ?, media_key FROM favorite_media_refs WHERE owner_key = ?",
+        )
+        .bind(to_owner)
+        .bind(from_owner)
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
     pub async fn put_and_link(
         &self,
         owner_key: &str,

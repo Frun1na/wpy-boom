@@ -189,7 +189,7 @@ export interface FavoriteCommentInput {
   commentKey: string
   postId: number
   commentId?: number
-  kind: 'floor' | 'sub_floor' | 'official'
+  kind: 'floor' | 'official'
   parentFloorId?: number
   author?: string
   content: string
@@ -312,7 +312,9 @@ export const api = {
   getOfficialReplies: (id: number) =>
     request<{ list?: OfficialReply[]; replys?: OfficialReply[] }>(`/forum/posts/${id}/official-replies`),
   getFloorReplies: (floorId: number, page: number) =>
-    request<{ list?: QnhdFloor[]; replys?: QnhdFloor[] }>(`/forum/floors/${floorId}/replies?page=${page}`),
+    request<{ list?: QnhdFloor[]; replys?: QnhdFloor[]; total?: number }>(
+      `/forum/floors/${floorId}/replies?page=${page}`,
+    ),
 
   // Local SQLite Favorites (Posts)
   listFavorites: (params: { page: number; pageSize?: number; keyword?: string }) => {

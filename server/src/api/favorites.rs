@@ -13,6 +13,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,17 +154,35 @@ pub async fn comment_keys(State(state): State<AppState>) -> AppResult<Json<Value
 
 pub async fn upsert_comment(
     State(state): State<AppState>,
-    Json(input): Json<FavoriteCommentInput>,
+    Json(mut input): Json<FavoriteCommentInput>,
 ) -> AppResult<Json<Value>> {
     if input.comment_key.trim().is_empty() || input.post_id <= 0 {
         return Err(HttpError::bad_request("无效的评论收藏参数"));
     }
-    let image_url = input.image_url.clone();
+    if input.kind == "sub_floor" {
+        return Err(HttpError::bad_request(
+            "请直接收藏顶层评论，系统会自动归档其下全部回复",
+        ));
+    }
+
+    // 收藏顶层评论时，自动拉取并归档其下全部楼中楼（不限于接口默认返回的预览条数）
+    if input.kind == "floor" && input.comment_id > 0 {
+        enrich_floor_snapshot_sub_floors(&state, input.comment_id, &mut input.snapshot).await;
+    }
+
     let owner_key = format!("comment:{}", input.comment_key);
     let saved = state.favorites.upsert_comment(input).await?;
 
-    if !image_url.trim().is_empty() {
-        spawn_archive_images(state, owner_key, vec![image_url]);
+    if saved.kind == "floor" && saved.comment_id > 0 {
+        let _ = state
+            .favorites
+            .cleanup_legacy_sub_floors_for_parent(saved.comment_id, &state.favorite_media)
+            .await;
+    }
+
+    let images_to_archive = collect_comment_images(&saved.image_url, &saved.snapshot);
+    if !images_to_archive.is_empty() {
+        spawn_archive_images(state, owner_key, images_to_archive);
     }
 
     Ok(Json(json!({ "item": saved })))
@@ -287,6 +306,126 @@ pub async fn import_official(State(state): State<AppState>) -> AppResult<Json<Va
     Ok(Json(json!({
         "imported": imported,
     })))
+}
+
+pub fn collect_comment_images(image_url: &str, snapshot: &Value) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut images = Vec::new();
+
+    let mut push_unique = |raw: &str| {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+            images.push(trimmed.to_string());
+        }
+    };
+
+    push_unique(image_url);
+    if let Some(snap_img) = snapshot.get("image_url").and_then(|v| v.as_str()) {
+        push_unique(snap_img);
+    }
+    if let Some(subs) = snapshot.get("sub_floors").and_then(|v| v.as_array()) {
+        for sub in subs {
+            if let Some(sub_img) = sub.get("image_url").and_then(|v| v.as_str()) {
+                push_unique(sub_img);
+            }
+        }
+    }
+    images
+}
+
+async fn enrich_floor_snapshot_sub_floors(
+    state: &AppState,
+    floor_id: i64,
+    snapshot: &mut Value,
+) {
+    let existing_cnt = snapshot
+        .get("sub_floor_cnt")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let existing_subs = snapshot
+        .get("sub_floors")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    if existing_cnt <= 0 && existing_subs.is_empty() {
+        return;
+    }
+
+    let fetched = fetch_all_floor_replies(state, floor_id).await;
+    let final_subs = match fetched {
+        Some(items) if !items.is_empty() => items,
+        _ => existing_subs,
+    };
+
+    if !snapshot.is_object() {
+        *snapshot = json!({});
+    }
+    if let Some(obj) = snapshot.as_object_mut() {
+        let cnt = final_subs.len() as i64;
+        obj.insert("sub_floors".to_string(), Value::Array(final_subs));
+        obj.insert("sub_floor_cnt".to_string(), Value::from(cnt));
+    }
+}
+
+async fn fetch_all_floor_replies(state: &AppState, floor_id: i64) -> Option<Vec<Value>> {
+    const PAGE_SIZE: u32 = 20;
+    const MAX_PAGES: u32 = 30;
+
+    let mut collected = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let mut page = 1u32;
+
+    while page <= MAX_PAGES {
+        let res = state
+            .account
+            .with_lake_token(|tok| {
+                let c = state.qnhd.clone();
+                async move { c.get_floor_replies(&tok, floor_id, page, PAGE_SIZE).await }
+            })
+            .await;
+
+        let data = match res {
+            Ok(d) => d,
+            Err(err) => {
+                tracing::warn!(floor_id, page, %err, "failed to fetch floor replies while bookmarking");
+                return if collected.is_empty() {
+                    None
+                } else {
+                    Some(collected)
+                };
+            }
+        };
+
+        let batch = data
+            .get("list")
+            .or_else(|| data.get("replys"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let total = data.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let batch_len = batch.len();
+
+        if batch_len == 0 {
+            break;
+        }
+
+        for item in batch {
+            if let Some(id) = item.get("id").and_then(|v| v.as_i64()) {
+                if id > 0 && !seen_ids.insert(id) {
+                    continue;
+                }
+            }
+            collected.push(item);
+        }
+
+        if batch_len < PAGE_SIZE as usize || (total > 0 && collected.len() >= total) {
+            break;
+        }
+        page += 1;
+    }
+
+    Some(collected)
 }
 
 pub fn spawn_archive_images(state: AppState, owner_key: String, raw_images: Vec<String>) {

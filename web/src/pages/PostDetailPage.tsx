@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { ImageLightbox } from '@/components/ImageLightbox'
 import { AppPage } from '@/components/Layout'
+import { SubFloorsBox, getArchivedSubFloors } from '@/components/SubFloorsBox'
 import { Badge, Button, Card, EmptyState, PaginationBar, Separator } from '@/components/ui'
 import { useFavorites } from '@/hooks/useFavorites'
 import { getSavedTabUrl } from '@/lib/tabMemory'
@@ -132,15 +133,14 @@ export function PostDetailPage() {
     }
   }
 
-  function handleToggleFloor(floor: QnhdFloor, kind: 'floor' | 'sub_floor', parentFloorId = 0) {
+  function handleToggleFloor(floor: QnhdFloor) {
     if (!post) return
-    const key = kind === 'floor' ? `floor-${floor.id}` : `sub-${floor.id}`
     toggleComment({
-      commentKey: key,
+      commentKey: `floor-${floor.id}`,
       postId: post.id,
       commentId: floor.id,
-      kind,
-      parentFloorId,
+      kind: 'floor',
+      parentFloorId: 0,
       author: floor.nickname || '匿名用户',
       content: floor.content || '',
       imageUrl: floor.image_url || '',
@@ -383,7 +383,7 @@ export function PostDetailPage() {
                 <EmptyState
                   emoji="(･_･)"
                   title="未单独收藏该帖评论"
-                  description="在线浏览时可点击任意评论或校务回复右侧的书签，单独保存进本地离线归档。"
+                  description="在线浏览时可点击任意评论或校务回复右侧的书签，单独保存进本地离线归档（会自动归档其下全部回复与图片）。"
                   className="py-10"
                 />
               ) : (
@@ -457,7 +457,7 @@ export function PostDetailPage() {
                   <EmptyState
                     emoji="(･o･;)"
                     title="本帖还没有收藏任何评论"
-                    description="切回「全部评论」，点击任意评论、楼中楼或校务回复旁边的书签即可手动精选收藏。"
+                    description="切回「全部评论」，点击任意评论或校务回复旁边的书签即可手动精选收藏（会自动归档其下全部回复与图片）。"
                     className="py-12"
                   />
                 ) : (
@@ -525,47 +525,60 @@ function SavedCommentsList({
 }) {
   return (
     <Card className="divide-y divide-border p-4">
-      {items.map((item) => (
-        <div key={item.commentKey} className="space-y-2 py-4 first:pt-1 last:pb-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-sm font-semibold">{item.author || '匿名用户'}</span>
-              {item.kind === 'official' ? (
-                <Badge variant="default">校务回复</Badge>
-              ) : item.kind === 'sub_floor' ? (
-                <Badge variant="secondary">楼中楼</Badge>
-              ) : null}
-              {item.isOwner ? <Badge variant="default">楼主</Badge> : null}
-              <span className="text-xs text-muted-foreground">
-                {formatDateTime(item.createdAt || item.favoritedAt)}
-              </span>
+      {items.map((item) => {
+        const subFloors = getArchivedSubFloors(item.snapshot)
+        return (
+          <div key={item.commentKey} className="space-y-2 py-4 first:pt-1 last:pb-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-semibold">{item.author || '匿名用户'}</span>
+                {item.kind === 'official' ? (
+                  <Badge variant="default">校务回复</Badge>
+                ) : item.kind === 'sub_floor' ? (
+                  <Badge variant="secondary">楼中楼</Badge>
+                ) : null}
+                {item.isOwner ? <Badge variant="default">楼主</Badge> : null}
+                {subFloors.length > 0 ? (
+                  <Badge variant="secondary">含 {subFloors.length} 条回复</Badge>
+                ) : null}
+                <span className="text-xs text-muted-foreground">
+                  {formatDateTime(item.createdAt || item.favoritedAt)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onRemove(item.commentKey)}
+                title="取消收藏该评论"
+                className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+              >
+                <BookmarkX className="size-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onRemove(item.commentKey)}
-              title="取消收藏该评论"
-              className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive cursor-pointer"
-            >
-              <BookmarkX className="size-4" />
-            </button>
+            {item.replyToName ? (
+              <p className="text-xs text-muted-foreground">
+                回复 <span className="font-medium text-foreground">{item.replyToName}</span>
+              </p>
+            ) : null}
+            {item.content ? (
+              <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                {item.content}
+              </p>
+            ) : null}
+            {item.imageUrl ? (
+              <img
+                src={qnhdImageUrl(item.imageUrl, 'origin')}
+                alt=""
+                loading="lazy"
+                onClick={() => onPreview(qnhdImageUrl(item.imageUrl, 'origin'))}
+                className="max-h-56 cursor-pointer rounded-lg object-cover"
+              />
+            ) : null}
+            {subFloors.length > 0 ? (
+              <SubFloorsBox items={subFloors} onPreview={onPreview} />
+            ) : null}
           </div>
-          {item.replyToName ? (
-            <p className="text-xs text-muted-foreground">
-              回复 <span className="font-medium text-foreground">{item.replyToName}</span>
-            </p>
-          ) : null}
-          <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">{item.content}</p>
-          {item.imageUrl ? (
-            <img
-              src={qnhdImageUrl(item.imageUrl, 'origin')}
-              alt=""
-              loading="lazy"
-              onClick={() => onPreview(qnhdImageUrl(item.imageUrl, 'origin'))}
-              className="max-h-56 cursor-pointer rounded-lg object-cover"
-            />
-          ) : null}
-        </div>
-      ))}
+        )
+      })}
     </Card>
   )
 }
@@ -580,7 +593,7 @@ function FloorBlock({
   floor: QnhdFloor
   hideAvatar: boolean
   isCommentFavorited: (key: string) => boolean
-  onToggleFloor: (floor: QnhdFloor, kind: 'floor' | 'sub_floor', parentFloorId?: number) => void
+  onToggleFloor: (floor: QnhdFloor) => void
   onPreview: (url: string) => void
 }) {
   const [avatarErr, setAvatarErr] = useState(false)
@@ -602,14 +615,49 @@ function FloorBlock({
     try {
       const res = await api.getFloorReplies(floor.id, pageNum)
       const items = res.list ?? res.replys ?? []
-      setSubList((prev) => (reset ? items : [...prev, ...items]))
+      const nextList = reset ? items : [...subList, ...items]
+      setSubList(nextList)
       setExpanded(true)
       setSubPage(pageNum)
-      setHasMoreSub(items.length >= 10)
+      const remoteTotal = res.total ?? subTotal
+      setHasMoreSub(
+        items.length >= 10 && (remoteTotal <= 0 || nextList.length < remoteTotal),
+      )
     } finally {
       setLoadingSub(false)
     }
   }
+
+  function handleBookmarkClick() {
+    if (expanded && subList.length > 0) {
+      onToggleFloor({
+        ...floor,
+        sub_floors: subList,
+        sub_floor_cnt: Math.max(subTotal, subList.length),
+      })
+      return
+    }
+    onToggleFloor(floor)
+  }
+
+  const subFooter =
+    !expanded && subTotal > displayedSubs.length ? (
+      <button
+        type="button"
+        onClick={() => void loadSub(1, true)}
+        className="pt-0.5 text-xs font-medium text-primary hover:underline cursor-pointer"
+      >
+        {loadingSub ? '加载中...' : `展开全部 ${subTotal} 条回复`}
+      </button>
+    ) : expanded && hasMoreSub ? (
+      <button
+        type="button"
+        onClick={() => void loadSub(subPage + 1, false)}
+        className="pt-0.5 text-xs font-medium text-primary hover:underline cursor-pointer"
+      >
+        {loadingSub ? '加载中...' : '加载更多回复'}
+      </button>
+    ) : null
 
   return (
     <div className="space-y-2 py-4 first:pt-1 last:pb-1">
@@ -652,8 +700,14 @@ function FloorBlock({
           ) : null}
           <button
             type="button"
-            onClick={() => onToggleFloor(floor, 'floor', 0)}
-            title={floorSaved ? '取消收藏该评论' : '手动收藏该评论（离线永久保存）'}
+            onClick={handleBookmarkClick}
+            title={
+              floorSaved
+                ? '取消收藏该评论（及已归档的回复）'
+                : subTotal > 0
+                  ? `收藏该评论及下属 ${subTotal} 条回复（含图片离线永久保存）`
+                  : '手动收藏该评论（离线永久保存）'
+            }
             className={cn(
               'inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs transition cursor-pointer',
               floorSaved
@@ -673,7 +727,9 @@ function FloorBlock({
             回复 <span className="font-medium text-foreground">{floor.reply_to_name}</span>
           </p>
         ) : null}
-        <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">{floor.content}</p>
+        {floor.content ? (
+          <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">{floor.content}</p>
+        ) : null}
         {floor.image_url ? (
           <img
             src={qnhdImageUrl(floor.image_url, 'origin')}
@@ -685,54 +741,7 @@ function FloorBlock({
         ) : null}
 
         {subTotal > 0 ? (
-          <div className="space-y-1.5 rounded-lg bg-muted/60 p-3 text-xs">
-            {displayedSubs.map((sub) => {
-              const subSaved = isCommentFavorited(`sub-${sub.id}`)
-              return (
-                <div key={sub.id} className="flex items-start justify-between gap-2 leading-relaxed">
-                  <div className="min-w-0 flex-1 break-words">
-                    <span className="font-semibold text-foreground">{sub.nickname || '匿名'}</span>
-                    {sub.reply_to_name ? (
-                      <span className="text-muted-foreground"> 回复 {sub.reply_to_name}</span>
-                    ) : null}
-                    <span className="text-muted-foreground">：</span>
-                    <span className="whitespace-pre-wrap">{sub.content}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleFloor(sub, 'sub_floor', floor.id)}
-                    title={subSaved ? '取消收藏该回复' : '收藏该回复'}
-                    className={cn(
-                      'inline-flex shrink-0 items-center rounded p-0.5 transition cursor-pointer',
-                      subSaved
-                        ? 'text-primary'
-                        : 'text-muted-foreground/60 hover:text-foreground',
-                    )}
-                  >
-                    <Bookmark className={cn('size-3.5', subSaved && 'fill-current')} />
-                  </button>
-                </div>
-              )
-            })}
-            {!expanded && subTotal > displayedSubs.length ? (
-              <button
-                type="button"
-                onClick={() => void loadSub(1, true)}
-                className="pt-1 text-xs font-medium text-primary hover:underline cursor-pointer"
-              >
-                {loadingSub ? '加载中...' : `展开全部 ${subTotal} 条回复`}
-              </button>
-            ) : null}
-            {expanded && hasMoreSub ? (
-              <button
-                type="button"
-                onClick={() => void loadSub(subPage + 1, false)}
-                className="pt-1 text-xs font-medium text-primary hover:underline cursor-pointer"
-              >
-                {loadingSub ? '加载中...' : '加载更多回复'}
-              </button>
-            ) : null}
-          </div>
+          <SubFloorsBox items={displayedSubs} onPreview={onPreview} footer={subFooter} />
         ) : null}
       </div>
     </div>
