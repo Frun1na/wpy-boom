@@ -15,6 +15,28 @@
 
 ## Docker 快速部署
 
+### 方式一：直接拉取 GitHub 自动构建镜像（推荐）
+
+公开镜像：`ghcr.io/frun1na/wpy-boom:latest`
+
+```bash
+docker run -d \
+  --name vby-lake \
+  --restart unless-stopped \
+  --security-opt no-new-privileges:true \
+  -p 127.0.0.1:3001:3000 \
+  -v vby-lake-data:/app/data \
+  ghcr.io/frun1na/wpy-boom:latest
+```
+
+升级更新只需：
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+### 方式二：本地源码构建
+
 ```bash
 docker compose up -d --build
 curl -fsS http://127.0.0.1:3001/health
