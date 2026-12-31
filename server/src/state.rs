@@ -1,7 +1,8 @@
 use crate::{
     config::AppConfig,
     service::{
-        access_gate::AccessGateService, account::AccountService, favorites::FavoriteService,
+        access_gate::AccessGateService, account::AccountService,
+        favorite_media::FavoriteMediaService, favorites::FavoriteService,
         history::HistoryService, image_cache::ImageCacheService,
     },
     upstream::qnhd::QnhdClient,
@@ -21,6 +22,7 @@ pub struct AppState {
     pub qnhd: QnhdClient,
     pub account: Arc<AccountService>,
     pub favorites: FavoriteService,
+    pub favorite_media: FavoriteMediaService,
     pub history: HistoryService,
     pub image_cache: ImageCacheService,
     pub access_gate: AccessGateService,
@@ -48,6 +50,8 @@ impl AppState {
         let qnhd = QnhdClient::new(config.qnhd_base_url.clone(), config.qnhd_pic_base_url.clone())?;
         let account = Arc::new(AccountService::new(db.clone(), qnhd.clone()).await?);
         let favorites = FavoriteService::new(db.clone());
+        let favorite_media =
+            FavoriteMediaService::new(db.clone(), config.favorite_media_dir()).await?;
         let history = HistoryService::new(db.clone());
         let image_cache =
             ImageCacheService::new(db.clone(), config.cache_dir(), config.cache_max_mb).await?;
@@ -55,15 +59,34 @@ impl AppState {
 
         account.start_background_tasks();
 
-        Ok(Self {
+        let state = Self {
             config: Arc::new(config),
             db,
             qnhd,
             account,
             favorites,
+            favorite_media,
             history,
             image_cache,
             access_gate,
-        })
+        };
+
+        // Backfill permanent favorite_media for any previously saved favorites
+        let backfill_state = state.clone();
+        tokio::spawn(async move {
+            if let Ok(entries) = backfill_state.favorites.all_post_images().await {
+                for (post_id, images) in entries {
+                    if !images.is_empty() {
+                        crate::api::favorites::spawn_archive_images(
+                            backfill_state.clone(),
+                            format!("post:qnhd:{}", post_id),
+                            images,
+                        );
+                    }
+                }
+            }
+        });
+
+        Ok(state)
     }
 }

@@ -152,14 +152,17 @@ pub async fn get_post_detail(
         Ok(data) => {
             let post = data.get("post").cloned().unwrap_or(Value::Null);
             let is_fav = state.favorites.get("qnhd", id).await?.is_some();
+            let saved_comments = state.favorites.list_comments_for_post(id).await?;
             Ok(Json(json!({
                 "post": post,
                 "isFavorite": is_fav,
                 "offlineSnapshot": false,
+                "savedComments": saved_comments,
             })))
         }
         Err(err) => {
             // Fallback to local favorite snapshot if post was deleted upstream or account is offline
+            let saved_comments = state.favorites.list_comments_for_post(id).await?;
             if let Some(fav) = state.favorites.get("qnhd", id).await? {
                 let fallback_post = if fav.snapshot.is_object()
                     && fav.snapshot.get("id").is_some()
@@ -181,6 +184,24 @@ pub async fn get_post_detail(
                     "post": fallback_post,
                     "isFavorite": true,
                     "offlineSnapshot": true,
+                    "savedComments": saved_comments,
+                    "upstreamError": err.to_string(),
+                })));
+            }
+            if !saved_comments.is_empty() {
+                let title = saved_comments[0].post_title.clone();
+                return Ok(Json(json!({
+                    "post": {
+                        "id": id,
+                        "type": 0,
+                        "title": if title.is_empty() { format!("已归档评论所属帖子 #MP{}", id) } else { title },
+                        "content": "（原帖已删除且未单独收藏主贴正文，下方为您手动珍藏的离线评论）",
+                        "nickname": "离线归档",
+                        "image_urls": [],
+                    },
+                    "isFavorite": false,
+                    "offlineSnapshot": true,
+                    "savedComments": saved_comments,
                     "upstreamError": err.to_string(),
                 })));
             }

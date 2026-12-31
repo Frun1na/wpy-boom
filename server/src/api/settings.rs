@@ -49,14 +49,18 @@ pub async fn refresh_profile(State(state): State<AppState>) -> AppResult<Json<Va
 
 pub async fn get_system_info(State(state): State<AppState>) -> AppResult<Json<Value>> {
     let cache = state.image_cache.stats().await?;
+    let favorite_media = state.favorite_media.stats().await?;
     let favorite_count = state.favorites.count().await?;
+    let favorite_comment_count = state.favorites.count_comments().await?;
     let history_count = state.history.count().await?;
 
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "favoriteCount": favorite_count,
+        "favoriteCommentCount": favorite_comment_count,
         "historyCount": history_count,
         "cache": cache,
+        "favoriteMedia": favorite_media,
         "qnhdBaseUrl": state.config.qnhd_base_url,
         "accessGateEnabled": state.access_gate.enabled(),
     })))

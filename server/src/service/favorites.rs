@@ -2,6 +2,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +21,7 @@ pub struct FavoriteItem {
     pub snapshot: Value,
     pub post_created_at: String,
     pub favorited_at: i64,
+    pub saved_comment_count: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -48,6 +50,61 @@ pub struct FavoriteInput {
     pub post_created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteCommentItem {
+    pub comment_key: String,
+    pub post_id: i64,
+    pub comment_id: i64,
+    pub kind: String,
+    pub parent_floor_id: i64,
+    pub author: String,
+    pub content: String,
+    pub image_url: String,
+    pub reply_to_name: String,
+    pub is_owner: bool,
+    pub like_count: i64,
+    pub created_at: String,
+    pub post_title: String,
+    pub snapshot: Value,
+    pub favorited_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteCommentInput {
+    pub comment_key: String,
+    pub post_id: i64,
+    #[serde(default)]
+    pub comment_id: i64,
+    #[serde(default = "default_comment_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub parent_floor_id: i64,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub image_url: String,
+    #[serde(default)]
+    pub reply_to_name: String,
+    #[serde(default)]
+    pub is_owner: bool,
+    #[serde(default)]
+    pub like_count: i64,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub post_title: String,
+    #[serde(default)]
+    pub snapshot: Value,
+}
+
+fn default_comment_kind() -> String {
+    "floor".to_string()
+}
+
 #[derive(Clone)]
 pub struct FavoriteService {
     db: SqlitePool,
@@ -69,6 +126,34 @@ impl FavoriteService {
         Ok(total)
     }
 
+    pub async fn count_comments(&self) -> anyhow::Result<i64> {
+        let total = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM favorite_comments")
+            .fetch_one(&self.db)
+            .await?;
+        Ok(total)
+    }
+
+    pub async fn all_post_images(&self) -> anyhow::Result<Vec<(i64, Vec<String>)>> {
+        let rows = sqlx::query_as::<_, (i64, String)>(
+            "SELECT post_id, images_json FROM favorites WHERE source = 'qnhd'",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, raw)| (id, serde_json::from_str::<Vec<String>>(&raw).unwrap_or_default()))
+            .collect())
+    }
+
+    async fn comment_counts_map(&self) -> anyhow::Result<HashMap<i64, i64>> {
+        let rows = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT post_id, COUNT(*) FROM favorite_comments GROUP BY post_id",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
     pub async fn list(
         &self,
         source: Option<&str>,
@@ -80,7 +165,9 @@ impl FavoriteService {
         let page_size = page_size.clamp(1, 100);
         let offset = i64::from(page - 1) * i64::from(page_size);
 
-        let src_filter = source.map(str::trim).filter(|s| !s.is_empty() && *s != "all");
+        let src_filter = source
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all");
         let kw_like = keyword
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -196,6 +283,8 @@ impl FavoriteService {
             }
         };
 
+        let comment_counts = self.comment_counts_map().await.unwrap_or_default();
+
         let items = rows
             .into_iter()
             .map(
@@ -229,6 +318,7 @@ impl FavoriteService {
                     snapshot: serde_json::from_str(&snapshot_json).unwrap_or(Value::Null),
                     post_created_at,
                     favorited_at,
+                    saved_comment_count: *comment_counts.get(&post_id).unwrap_or(&0),
                 },
             )
             .collect();
@@ -263,6 +353,14 @@ impl FavoriteService {
         .fetch_optional(&self.db)
         .await?;
 
+        let comment_cnt = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM favorite_comments WHERE post_id = ?",
+        )
+        .bind(post_id)
+        .fetch_one(&self.db)
+        .await
+        .unwrap_or(0);
+
         Ok(row.map(
             |(
                 item_key,
@@ -294,6 +392,7 @@ impl FavoriteService {
                 snapshot: serde_json::from_str(&snapshot_json).unwrap_or(Value::Null),
                 post_created_at,
                 favorited_at,
+                saved_comment_count: comment_cnt,
             },
         ))
     }
@@ -344,6 +443,14 @@ impl FavoriteService {
         .execute(&self.db)
         .await?;
 
+        let comment_cnt = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM favorite_comments WHERE post_id = ?",
+        )
+        .bind(input.post_id)
+        .fetch_one(&self.db)
+        .await
+        .unwrap_or(0);
+
         Ok(FavoriteItem {
             item_key,
             source: input.source,
@@ -359,6 +466,7 @@ impl FavoriteService {
             snapshot: input.snapshot,
             post_created_at: input.post_created_at,
             favorited_at,
+            saved_comment_count: comment_cnt,
         })
     }
 
@@ -373,6 +481,258 @@ impl FavoriteService {
 
     pub async fn clear(&self) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM favorites")
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    // ---- Favorite Comments ----
+
+    pub async fn all_comment_keys(&self) -> anyhow::Result<Vec<String>> {
+        let rows = sqlx::query_scalar::<_, String>("SELECT comment_key FROM favorite_comments")
+            .fetch_all(&self.db)
+            .await?;
+        Ok(rows)
+    }
+
+    pub async fn list_comments_for_post(
+        &self,
+        post_id: i64,
+    ) -> anyhow::Result<Vec<FavoriteCommentItem>> {
+        let (items, _) = self.list_comments(Some(post_id), None, 1, 200).await?;
+        Ok(items)
+    }
+
+    pub async fn list_comments(
+        &self,
+        post_id: Option<i64>,
+        keyword: Option<&str>,
+        page: u32,
+        page_size: u32,
+    ) -> anyhow::Result<(Vec<FavoriteCommentItem>, i64)> {
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 200);
+        let offset = i64::from(page - 1) * i64::from(page_size);
+        let kw_like = keyword
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", s));
+
+        let total = match (post_id, &kw_like) {
+            (Some(pid), Some(kw)) => {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM favorite_comments WHERE post_id = ? AND (content LIKE ? OR author LIKE ? OR post_title LIKE ?)",
+                )
+                .bind(pid)
+                .bind(kw)
+                .bind(kw)
+                .bind(kw)
+                .fetch_one(&self.db)
+                .await?
+            }
+            (Some(pid), None) => {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM favorite_comments WHERE post_id = ?",
+                )
+                .bind(pid)
+                .fetch_one(&self.db)
+                .await?
+            }
+            (None, Some(kw)) => {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM favorite_comments WHERE content LIKE ? OR author LIKE ? OR post_title LIKE ?",
+                )
+                .bind(kw)
+                .bind(kw)
+                .bind(kw)
+                .fetch_one(&self.db)
+                .await?
+            }
+            (None, None) => self.count_comments().await?,
+        };
+
+        type CommentRow = (
+            String,
+            i64,
+            i64,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            i64,
+            String,
+            String,
+            String,
+            i64,
+        );
+
+        let rows: Vec<CommentRow> = match (post_id, &kw_like) {
+            (Some(pid), Some(kw)) => {
+                sqlx::query_as::<_, CommentRow>(
+                    "SELECT comment_key, post_id, comment_id, kind, parent_floor_id, author, content, image_url, \
+                     reply_to_name, is_owner, like_count, created_at, post_title, snapshot_json, favorited_at \
+                     FROM favorite_comments WHERE post_id = ? AND (content LIKE ? OR author LIKE ? OR post_title LIKE ?) \
+                     ORDER BY favorited_at DESC LIMIT ? OFFSET ?",
+                )
+                .bind(pid)
+                .bind(kw)
+                .bind(kw)
+                .bind(kw)
+                .bind(i64::from(page_size))
+                .bind(offset)
+                .fetch_all(&self.db)
+                .await?
+            }
+            (Some(pid), None) => {
+                sqlx::query_as::<_, CommentRow>(
+                    "SELECT comment_key, post_id, comment_id, kind, parent_floor_id, author, content, image_url, \
+                     reply_to_name, is_owner, like_count, created_at, post_title, snapshot_json, favorited_at \
+                     FROM favorite_comments WHERE post_id = ? \
+                     ORDER BY favorited_at DESC LIMIT ? OFFSET ?",
+                )
+                .bind(pid)
+                .bind(i64::from(page_size))
+                .bind(offset)
+                .fetch_all(&self.db)
+                .await?
+            }
+            (None, Some(kw)) => {
+                sqlx::query_as::<_, CommentRow>(
+                    "SELECT comment_key, post_id, comment_id, kind, parent_floor_id, author, content, image_url, \
+                     reply_to_name, is_owner, like_count, created_at, post_title, snapshot_json, favorited_at \
+                     FROM favorite_comments WHERE content LIKE ? OR author LIKE ? OR post_title LIKE ? \
+                     ORDER BY favorited_at DESC LIMIT ? OFFSET ?",
+                )
+                .bind(kw)
+                .bind(kw)
+                .bind(kw)
+                .bind(i64::from(page_size))
+                .bind(offset)
+                .fetch_all(&self.db)
+                .await?
+            }
+            (None, None) => {
+                sqlx::query_as::<_, CommentRow>(
+                    "SELECT comment_key, post_id, comment_id, kind, parent_floor_id, author, content, image_url, \
+                     reply_to_name, is_owner, like_count, created_at, post_title, snapshot_json, favorited_at \
+                     FROM favorite_comments ORDER BY favorited_at DESC LIMIT ? OFFSET ?",
+                )
+                .bind(i64::from(page_size))
+                .bind(offset)
+                .fetch_all(&self.db)
+                .await?
+            }
+        };
+
+        let items = rows
+            .into_iter()
+            .map(
+                |(
+                    comment_key,
+                    post_id,
+                    comment_id,
+                    kind,
+                    parent_floor_id,
+                    author,
+                    content,
+                    image_url,
+                    reply_to_name,
+                    is_owner,
+                    like_count,
+                    created_at,
+                    post_title,
+                    snapshot_json,
+                    favorited_at,
+                )| FavoriteCommentItem {
+                    comment_key,
+                    post_id,
+                    comment_id,
+                    kind,
+                    parent_floor_id,
+                    author,
+                    content,
+                    image_url,
+                    reply_to_name,
+                    is_owner: is_owner != 0,
+                    like_count,
+                    created_at,
+                    post_title,
+                    snapshot: serde_json::from_str(&snapshot_json).unwrap_or(Value::Null),
+                    favorited_at,
+                },
+            )
+            .collect();
+
+        Ok((items, total))
+    }
+
+    pub async fn upsert_comment(
+        &self,
+        input: FavoriteCommentInput,
+    ) -> anyhow::Result<FavoriteCommentItem> {
+        let favorited_at = Utc::now().timestamp_millis();
+        let snapshot_json = serde_json::to_string(&input.snapshot)?;
+
+        sqlx::query(
+            "INSERT INTO favorite_comments (comment_key, post_id, comment_id, kind, parent_floor_id, author, \
+             content, image_url, reply_to_name, is_owner, like_count, created_at, post_title, snapshot_json, favorited_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT(comment_key) DO UPDATE SET \
+             author = excluded.author, content = excluded.content, image_url = excluded.image_url, \
+             reply_to_name = excluded.reply_to_name, is_owner = excluded.is_owner, like_count = excluded.like_count, \
+             created_at = excluded.created_at, post_title = excluded.post_title, \
+             snapshot_json = excluded.snapshot_json, favorited_at = excluded.favorited_at",
+        )
+        .bind(&input.comment_key)
+        .bind(input.post_id)
+        .bind(input.comment_id)
+        .bind(&input.kind)
+        .bind(input.parent_floor_id)
+        .bind(&input.author)
+        .bind(&input.content)
+        .bind(&input.image_url)
+        .bind(&input.reply_to_name)
+        .bind(if input.is_owner { 1_i64 } else { 0_i64 })
+        .bind(input.like_count)
+        .bind(&input.created_at)
+        .bind(&input.post_title)
+        .bind(&snapshot_json)
+        .bind(favorited_at)
+        .execute(&self.db)
+        .await?;
+
+        Ok(FavoriteCommentItem {
+            comment_key: input.comment_key,
+            post_id: input.post_id,
+            comment_id: input.comment_id,
+            kind: input.kind,
+            parent_floor_id: input.parent_floor_id,
+            author: input.author,
+            content: input.content,
+            image_url: input.image_url,
+            reply_to_name: input.reply_to_name,
+            is_owner: input.is_owner,
+            like_count: input.like_count,
+            created_at: input.created_at,
+            post_title: input.post_title,
+            snapshot: input.snapshot,
+            favorited_at,
+        })
+    }
+
+    pub async fn remove_comment(&self, comment_key: &str) -> anyhow::Result<()> {
+        sqlx::query("DELETE FROM favorite_comments WHERE comment_key = ?")
+            .bind(comment_key)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_comments(&self) -> anyhow::Result<()> {
+        sqlx::query("DELETE FROM favorite_comments")
             .execute(&self.db)
             .await?;
         Ok(())

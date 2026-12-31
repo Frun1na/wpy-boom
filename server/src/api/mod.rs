@@ -29,7 +29,7 @@ pub fn routes() -> Router<AppState> {
         .route("/forum/tags/search", get(forum::search_tags))
         // 服务端图片代理与缓存
         .route("/media/qnhd/:kind/*path", get(media::get_qnhd_media))
-        // 本地 SQLite 收藏系统
+        // 本地 SQLite 收藏系统（主贴 + 手动精选评论）
         .route(
             "/favorites",
             get(favorites::list)
@@ -38,6 +38,17 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/favorites/keys", get(favorites::keys))
         .route("/favorites/import-official", post(favorites::import_official))
+        .route(
+            "/favorites/comments",
+            get(favorites::list_comments)
+                .put(favorites::upsert_comment)
+                .delete(favorites::clear_comments),
+        )
+        .route("/favorites/comments/keys", get(favorites::comment_keys))
+        .route(
+            "/favorites/comments/:key",
+            delete(favorites::remove_comment),
+        )
         .route(
             "/favorites/:source/:id",
             get(favorites::get_one).delete(favorites::remove),

@@ -1,7 +1,12 @@
 import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, type FavoriteInput, type QnhdPost } from '@/lib/api'
+import {
+  api,
+  type FavoriteCommentInput,
+  type FavoriteInput,
+  type QnhdPost,
+} from '@/lib/api'
 
 export function useFavorites() {
   const queryClient = useQueryClient()
@@ -12,7 +17,17 @@ export function useFavorites() {
     staleTime: 15_000,
   })
 
+  const commentKeysQuery = useQuery({
+    queryKey: ['favorite-comment-keys'],
+    queryFn: api.getFavoriteCommentKeys,
+    staleTime: 15_000,
+  })
+
   const keySet = useMemo(() => new Set(keysQuery.data?.keys ?? []), [keysQuery.data])
+  const commentKeySet = useMemo(
+    () => new Set(commentKeysQuery.data?.keys ?? []),
+    [commentKeysQuery.data],
+  )
 
   const saveMutation = useMutation({
     mutationFn: (input: FavoriteInput) => api.saveFavorite(input),
@@ -21,7 +36,7 @@ export function useFavorites() {
       queryClient.invalidateQueries({ queryKey: ['favorites'] })
       queryClient.invalidateQueries({ queryKey: ['system-info'] })
       queryClient.invalidateQueries({ queryKey: ['forum-post', res.item.postId] })
-      toast.success('已加入本地收藏（已保存离线快照）')
+      toast.success('已加入本地收藏（正文与原图已永久归档）')
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '收藏失败')
@@ -42,8 +57,45 @@ export function useFavorites() {
     },
   })
 
+  const saveCommentMutation = useMutation({
+    mutationFn: (input: FavoriteCommentInput) => api.saveFavoriteComment(input),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['favorite-comment-keys'] })
+      queryClient.invalidateQueries({ queryKey: ['favorite-comments'] })
+      queryClient.invalidateQueries({ queryKey: ['favorites'] })
+      queryClient.invalidateQueries({ queryKey: ['system-info'] })
+      queryClient.invalidateQueries({ queryKey: ['forum-post', res.item.postId] })
+      toast.success('已收藏这条评论（含永久图片归档）')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '收藏评论失败')
+    },
+  })
+
+  const removeCommentMutation = useMutation({
+    mutationFn: ({ commentKey }: { commentKey: string; postId?: number }) =>
+      api.removeFavoriteComment(commentKey),
+    onSuccess: (_, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['favorite-comment-keys'] })
+      queryClient.invalidateQueries({ queryKey: ['favorite-comments'] })
+      queryClient.invalidateQueries({ queryKey: ['favorites'] })
+      queryClient.invalidateQueries({ queryKey: ['system-info'] })
+      if (vars.postId) {
+        queryClient.invalidateQueries({ queryKey: ['forum-post', vars.postId] })
+      }
+      toast.success('已取消收藏该评论')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '取消收藏评论失败')
+    },
+  })
+
   function isFavorited(postId: number) {
     return keySet.has(`qnhd:${postId}`)
+  }
+
+  function isCommentFavorited(commentKey: string) {
+    return commentKeySet.has(commentKey)
   }
 
   function toggleQnhd(post: QnhdPost, boardName = '') {
@@ -67,10 +119,30 @@ export function useFavorites() {
     }
   }
 
+  function toggleComment(input: FavoriteCommentInput) {
+    if (isCommentFavorited(input.commentKey)) {
+      removeCommentMutation.mutate({
+        commentKey: input.commentKey,
+        postId: input.postId,
+      })
+    } else {
+      saveCommentMutation.mutate(input)
+    }
+  }
+
   return {
     keySet,
+    commentKeySet,
     isFavorited,
+    isCommentFavorited,
     toggleQnhd,
-    isBusy: saveMutation.isPending || removeMutation.isPending,
+    toggleComment,
+    removeComment: (commentKey: string, postId?: number) =>
+      removeCommentMutation.mutate({ commentKey, postId }),
+    isBusy:
+      saveMutation.isPending ||
+      removeMutation.isPending ||
+      saveCommentMutation.isPending ||
+      removeCommentMutation.isPending,
   }
 }

@@ -1,6 +1,9 @@
 use crate::{
     error::{AppResult, HttpError},
-    service::favorites::FavoriteInput,
+    service::{
+        favorite_media::FavoriteMediaService,
+        favorites::{FavoriteCommentInput, FavoriteInput},
+    },
     state::AppState,
     upstream::qnhd::QnhdError,
 };
@@ -20,6 +23,18 @@ pub struct FavoriteListParams {
     pub page_size: u32,
     #[serde(default)]
     pub source: String,
+    #[serde(default)]
+    pub keyword: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteCommentListParams {
+    #[serde(default = "default_page")]
+    pub page: u32,
+    #[serde(default = "default_page_size")]
+    pub page_size: u32,
+    pub post_id: Option<i64>,
     #[serde(default)]
     pub keyword: String,
 }
@@ -79,35 +94,12 @@ pub async fn upsert(
         return Err(HttpError::bad_request("无效的帖子 ID"));
     }
 
-    let images_to_cache = input.images.clone();
-    let source = input.source.clone();
+    let images_to_archive = input.images.clone();
+    let owner_key = format!("post:qnhd:{}", input.post_id);
     let saved = state.favorites.upsert(input).await?;
 
-    // Best-effort background image caching so favorited post photos stay viewable offline
-    if source == "qnhd" && !images_to_cache.is_empty() {
-        let cache = state.image_cache.clone();
-        let qnhd = state.qnhd.clone();
-        let account = state.account.clone();
-        tokio::spawn(async move {
-            let token = account.current_lake_token().await;
-            for img in images_to_cache.into_iter().take(6) {
-                let filename = extract_qnhd_filename(&img);
-                if filename.is_empty() {
-                    continue;
-                }
-                let cache_key = format!("qnhd:origin:{}", filename);
-                if cache.get(&cache_key).await.ok().flatten().is_some() {
-                    continue;
-                }
-                if let Ok((bytes, ct)) = qnhd
-                    .fetch_image_bytes("origin", &filename, token.as_deref())
-                    .await
-                {
-                    let _ = cache.put(&cache_key, &bytes, &ct).await;
-                }
-            }
-        });
-    }
+    // Permanently archive ALL post images into favorite_media (separate from LRU cache)
+    spawn_archive_images(state, owner_key, images_to_archive);
 
     Ok(Json(json!({ "item": saved })))
 }
@@ -117,15 +109,86 @@ pub async fn remove(
     Path((source, post_id)): Path<(String, i64)>,
 ) -> AppResult<Json<Value>> {
     state.favorites.remove(&source, post_id).await?;
+    let owner_key = format!("post:{}:{}", source, post_id);
+    let _ = state.favorite_media.release_owner(&owner_key).await;
     Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn clear(State(state): State<AppState>) -> AppResult<Json<Value>> {
     state.favorites.clear().await?;
+    let _ = state
+        .favorite_media
+        .release_owners_by_prefix("post:")
+        .await;
     Ok(Json(json!({ "ok": true })))
 }
 
-/// 只读拉取湖底账号原有的官方收藏，导入到本地 SQLite（不修改官方任何数据）
+// ---- Favorite Comments ----
+
+pub async fn list_comments(
+    State(state): State<AppState>,
+    Query(params): Query<FavoriteCommentListParams>,
+) -> AppResult<Json<Value>> {
+    let (items, total) = state
+        .favorites
+        .list_comments(
+            params.post_id,
+            Some(params.keyword.as_str()),
+            params.page,
+            params.page_size,
+        )
+        .await?;
+    Ok(Json(json!({
+        "items": items,
+        "total": total,
+        "page": params.page.max(1),
+        "pageSize": params.page_size.clamp(1, 200),
+    })))
+}
+
+pub async fn comment_keys(State(state): State<AppState>) -> AppResult<Json<Value>> {
+    let keys = state.favorites.all_comment_keys().await?;
+    Ok(Json(json!({ "keys": keys })))
+}
+
+pub async fn upsert_comment(
+    State(state): State<AppState>,
+    Json(input): Json<FavoriteCommentInput>,
+) -> AppResult<Json<Value>> {
+    if input.comment_key.trim().is_empty() || input.post_id <= 0 {
+        return Err(HttpError::bad_request("无效的评论收藏参数"));
+    }
+    let image_url = input.image_url.clone();
+    let owner_key = format!("comment:{}", input.comment_key);
+    let saved = state.favorites.upsert_comment(input).await?;
+
+    if !image_url.trim().is_empty() {
+        spawn_archive_images(state, owner_key, vec![image_url]);
+    }
+
+    Ok(Json(json!({ "item": saved })))
+}
+
+pub async fn remove_comment(
+    State(state): State<AppState>,
+    Path(comment_key): Path<String>,
+) -> AppResult<Json<Value>> {
+    state.favorites.remove_comment(&comment_key).await?;
+    let owner_key = format!("comment:{}", comment_key);
+    let _ = state.favorite_media.release_owner(&owner_key).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn clear_comments(State(state): State<AppState>) -> AppResult<Json<Value>> {
+    state.favorites.clear_comments().await?;
+    let _ = state
+        .favorite_media
+        .release_owners_by_prefix("comment:")
+        .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// 只读拉取湖底账号原有的官方收藏，导入到本地 SQLite 并永久归档图片
 pub async fn import_official(State(state): State<AppState>) -> AppResult<Json<Value>> {
     let mut imported: usize = 0;
     let mut page: u32 = 1;
@@ -196,6 +259,7 @@ pub async fn import_official(State(state): State<AppState>) -> AppResult<Json<Va
                 .unwrap_or_default();
             let cover_image = images.first().cloned().unwrap_or_default();
 
+            let archive_imgs = images.clone();
             let input = FavoriteInput {
                 source: "qnhd".to_string(),
                 post_id,
@@ -211,6 +275,7 @@ pub async fn import_official(State(state): State<AppState>) -> AppResult<Json<Va
                 post_created_at,
             };
             state.favorites.upsert(input).await?;
+            spawn_archive_images(state.clone(), format!("post:qnhd:{}", post_id), archive_imgs);
             imported += 1;
         }
         if batch_len < 20 {
@@ -224,20 +289,45 @@ pub async fn import_official(State(state): State<AppState>) -> AppResult<Json<Va
     })))
 }
 
-fn extract_qnhd_filename(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
+pub fn spawn_archive_images(state: AppState, owner_key: String, raw_images: Vec<String>) {
+    if raw_images.is_empty() {
+        return;
     }
-    if !trimmed.contains('/') {
-        return trimmed.to_string();
-    }
-    trimmed
-        .split('?')
-        .next()
-        .unwrap_or(trimmed)
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .to_string()
+    tokio::spawn(async move {
+        let token = state.account.current_lake_token().await;
+        for raw in raw_images {
+            let Some((media_key, filename)) = FavoriteMediaService::canonical_qnhd_key(&raw) else {
+                continue;
+            };
+            // Already archived permanently? Just add reference
+            if state
+                .favorite_media
+                .has_media(&media_key)
+                .await
+                .unwrap_or(false)
+            {
+                let _ = state.favorite_media.link_ref(&owner_key, &media_key).await;
+                continue;
+            }
+            // Reuse already-cached bytes from LRU cache if present
+            if let Ok(Some((bytes, ct))) = state.image_cache.get(&media_key).await {
+                let _ = state
+                    .favorite_media
+                    .put_and_link(&owner_key, &media_key, &bytes, &ct)
+                    .await;
+                continue;
+            }
+            // Otherwise fetch original image from upstream and archive permanently
+            if let Ok((bytes, ct)) = state
+                .qnhd
+                .fetch_image_bytes("origin", &filename, token.as_deref())
+                .await
+            {
+                let _ = state
+                    .favorite_media
+                    .put_and_link(&owner_key, &media_key, &bytes, &ct)
+                    .await;
+            }
+        }
+    });
 }

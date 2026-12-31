@@ -1,5 +1,6 @@
 use crate::{
     error::{AppResult, HttpError},
+    service::favorite_media::extract_qnhd_filename,
     state::AppState,
 };
 use axum::{
@@ -19,11 +20,24 @@ pub async fn get_qnhd_media(
         return Err(HttpError::bad_request("非法路径"));
     }
 
+    // 1. Always serve favorited images directly from permanent storage (never consumes LRU cache)
+    if matches!(kind.as_str(), "origin" | "thumb") {
+        let filename = extract_qnhd_filename(&path);
+        if !filename.is_empty() {
+            let fav_key = format!("qnhd:origin:{}", filename);
+            if let Some((bytes, content_type)) = state.favorite_media.get(&fav_key).await? {
+                return Ok(image_response(bytes, &content_type));
+            }
+        }
+    }
+
+    // 2. Normal browsing LRU cache
     let cache_key = format!("qnhd:{}:{}", kind, path);
     if let Some((bytes, content_type)) = state.image_cache.get(&cache_key).await? {
         return Ok(image_response(bytes, &content_type));
     }
 
+    // 3. Upstream fetch & cache into LRU
     let token = state.account.current_lake_token().await;
     let (bytes, content_type) = state
         .qnhd

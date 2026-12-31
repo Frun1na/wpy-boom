@@ -348,7 +348,7 @@ export function SettingsPage({
         <Separator />
 
         {/* Storage & Image Cache */}
-        <section className="space-y-4">
+        <section className="space-y-5">
           <SectionTitle icon={<HardDrive className="size-4" />} title="本地数据与缓存" />
 
           <SettingRow
@@ -356,21 +356,37 @@ export function SettingsPage({
             description="保存在容器挂载卷 /app/data/app.db 中"
             inline
           >
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
               <Database className="size-3.5" />
-              <span>收藏 {systemQuery.data?.favoriteCount ?? 0} 条</span>
+              <span>收藏帖子 {systemQuery.data?.favoriteCount ?? 0} 篇</span>
+              <span>·</span>
+              <span>收藏评论 {systemQuery.data?.favoriteCommentCount ?? 0} 条</span>
               <span>·</span>
               <span>历史 {systemQuery.data?.historyCount ?? 0} 条</span>
             </div>
           </SettingRow>
 
           <SettingRow
-            title="图片缓存"
+            title="收藏离线图片（永久保存）"
+            description="独立存储在 /app/data/favorites_media，不占用 LRU 缓存配额，不会被自动淘汰或随缓存清理删除；取消对应收藏时自动释放"
+            inline
+          >
+            <Badge variant="outline" className="h-7 px-3 tabular-nums">
+              {systemQuery.data
+                ? `${systemQuery.data.favoriteMedia.fileCount} 张 · ${formatBytes(
+                    systemQuery.data.favoriteMedia.totalBytes,
+                  )}`
+                : '加载中...'}
+            </Badge>
+          </SettingRow>
+
+          <SettingRow
+            title="浏览图片缓存（LRU）"
             description={
               systemQuery.data
                 ? `已缓存 ${systemQuery.data.cache.fileCount} 个文件 · ${formatBytes(
                     systemQuery.data.cache.totalBytes,
-                  )} / ${formatBytes(systemQuery.data.cache.maxBytes)}`
+                  )} / ${formatBytes(systemQuery.data.cache.maxBytes)}（仅用于日常浏览加速，清理不会删除已收藏的永久图片）`
                 : '加载中...'
             }
             inline
@@ -386,7 +402,7 @@ export function SettingsPage({
               ) : (
                 <Trash2 className="size-4" />
               )}
-              清理图片缓存
+              清理浏览缓存
             </Button>
           </SettingRow>
         </section>

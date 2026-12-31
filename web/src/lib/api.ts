@@ -149,6 +149,7 @@ export interface FavoriteItem {
   snapshot: Record<string, unknown>
   postCreatedAt: string
   favoritedAt: number
+  savedCommentCount: number
 }
 
 export interface FavoriteInput {
@@ -164,6 +165,41 @@ export interface FavoriteInput {
   images?: string[]
   snapshot?: unknown
   postCreatedAt?: string
+}
+
+export interface FavoriteCommentItem {
+  commentKey: string
+  postId: number
+  commentId: number
+  kind: 'floor' | 'sub_floor' | 'official' | string
+  parentFloorId: number
+  author: string
+  content: string
+  imageUrl: string
+  replyToName: string
+  isOwner: boolean
+  likeCount: number
+  createdAt: string
+  postTitle: string
+  snapshot: Record<string, unknown>
+  favoritedAt: number
+}
+
+export interface FavoriteCommentInput {
+  commentKey: string
+  postId: number
+  commentId?: number
+  kind: 'floor' | 'sub_floor' | 'official'
+  parentFloorId?: number
+  author?: string
+  content: string
+  imageUrl?: string
+  replyToName?: string
+  isOwner?: boolean
+  likeCount?: number
+  createdAt?: string
+  postTitle?: string
+  snapshot?: unknown
 }
 
 export interface HistoryItem {
@@ -207,11 +243,16 @@ export interface AccountState {
 export interface SystemInfo {
   version: string
   favoriteCount: number
+  favoriteCommentCount: number
   historyCount: number
   cache: {
     fileCount: number
     totalBytes: number
     maxBytes: number
+  }
+  favoriteMedia: {
+    fileCount: number
+    totalBytes: number
   }
   qnhdBaseUrl: string
   accessGateEnabled: boolean
@@ -256,6 +297,7 @@ export const api = {
       post: QnhdPost | null
       isFavorite: boolean
       offlineSnapshot: boolean
+      savedComments?: FavoriteCommentItem[]
       upstreamError?: string
     }>(`/forum/posts/${id}`),
   getForumFloors: (id: number, params: { page: number; order: number; onlyOwner: number }) => {
@@ -272,7 +314,7 @@ export const api = {
   getFloorReplies: (floorId: number, page: number) =>
     request<{ list?: QnhdFloor[]; replys?: QnhdFloor[] }>(`/forum/floors/${floorId}/replies?page=${page}`),
 
-  // Local SQLite Favorites
+  // Local SQLite Favorites (Posts)
   listFavorites: (params: { page: number; pageSize?: number; keyword?: string }) => {
     const qs = new URLSearchParams({
       page: String(params.page),
@@ -294,6 +336,35 @@ export const api = {
   clearFavorites: () => request<{ ok: boolean }>('/favorites', { method: 'DELETE' }),
   importOfficialFavorites: () =>
     request<{ imported: number }>('/favorites/import-official', { method: 'POST' }),
+
+  // Local SQLite Favorites (Comments)
+  listFavoriteComments: (params: {
+    page: number
+    pageSize?: number
+    postId?: number
+    keyword?: string
+  }) => {
+    const qs = new URLSearchParams({
+      page: String(params.page),
+      pageSize: String(params.pageSize ?? 20),
+    })
+    if (params.postId) qs.set('postId', String(params.postId))
+    if (params.keyword) qs.set('keyword', params.keyword)
+    return request<{ items: FavoriteCommentItem[]; total: number; page: number; pageSize: number }>(
+      `/favorites/comments?${qs.toString()}`,
+    )
+  },
+  getFavoriteCommentKeys: () => request<{ keys: string[] }>('/favorites/comments/keys'),
+  saveFavoriteComment: (input: FavoriteCommentInput) =>
+    request<{ item: FavoriteCommentItem }>('/favorites/comments', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  removeFavoriteComment: (commentKey: string) =>
+    request<{ ok: boolean }>(`/favorites/comments/${encodeURIComponent(commentKey)}`, {
+      method: 'DELETE',
+    }),
+  clearFavoriteComments: () => request<{ ok: boolean }>('/favorites/comments', { method: 'DELETE' }),
 
   // Local SQLite Reading History
   listHistory: (page: number, pageSize = 20) =>

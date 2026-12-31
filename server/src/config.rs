@@ -71,6 +71,10 @@ impl AppConfig {
         self.data_dir.join("cache").join("images")
     }
 
+    pub fn favorite_media_dir(&self) -> PathBuf {
+        self.data_dir.join("favorites_media")
+    }
+
     pub fn cors_layer(&self) -> anyhow::Result<Option<CorsLayer>> {
         if self.cors_origins.is_empty() {
             return Ok(None);
